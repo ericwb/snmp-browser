@@ -1,0 +1,145 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+      - run: pip install flake8
+      - run: flake8 host tests scripts
+
+  extension:
+    name: extension (JS tests, MIB bundle, web-ext lint)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+      - name: JS unit tests
+        run: node --test tests/
+      - name: MIB bundle is up to date
+        run: node scripts/compile-mibs.mjs --check
+      - name: Source manifests say 0.0.0
+        run: |
+          python3 -c 'import json; v = json.load(open("extension/manifest.base.json"))["version"]; assert v == "0.0.0", "versions come from release tags"'
+      - name: Build both extensions
+        run: python3 scripts/build.py
+      # Mozilla's linter catches manifest keys and APIs Firefox doesn't support.
+      - name: web-ext lint (Firefox)
+        run: npx --yes web-ext@8 lint --source-dir build/firefox --warnings-as-errors=false
+
+  test:
+    name: test (${{ matrix.os }}, ${{ matrix.python-version }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r host/requirements.txt pytest
+      # The integration tests run against tests/agent.py (a pysnmp command
+      # responder on a random localhost UDP port), so they run everywhere.
+      - name: Run tests
+        run: pytest -v -rs tests/test_host.py tests/test_build.py
+
+  minimum-deps:
+    name: test (minimum dependencies)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      # Install each requirement at exactly its lower bound (">=" -> "=="),
+      # binary wheels only, as an installer on a locked-down PC would.
+      - name: Install minimum dependencies
+        run: |
+          python -m pip install --upgrade pip
+          sed -n 's/^\([A-Za-z0-9_.-]*\)>=\([^,; ]*\).*/\1==\2/p' host/requirements.txt > min-requirements.txt
+          cat min-requirements.txt
+          pip install --only-binary=:all: -r min-requirements.txt pytest
+          pip list
+      - name: Run tests
+        run: pytest -v -rs tests/test_host.py
+
+  ui:
+    name: ui (Playwright Chromium)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r host/requirements.txt pytest playwright
+          python -m playwright install --with-deps chromium
+      - name: Run UI tests
+        env:
+          UI_SHOTS: ui-screenshots
+        run: pytest -v tests/test_ui.py tests/test_chrome_e2e.py
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ui-screenshots
+          path: ui-screenshots/
+          if-no-files-found: ignore
+
+  install:
+    name: install (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+      - name: Install helper (macOS / Linux)
+        if: runner.os != 'Windows'
+        run: |
+          ./install.sh --extension-id abcdefghijklmnopabcdefghijklmnop --firefox-id other@example.org
+          test -f build/chrome/manifest.json && test -f build/firefox/manifest.json
+          ./install.sh --uninstall
+      - name: Install helper (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./install.ps1
+          foreach ($key in @("HKCU:\Software\Google\Chrome\NativeMessagingHosts\snmp_browser_host",
+                             "HKCU:\Software\Mozilla\NativeMessagingHosts\snmp_browser_host")) {
+            $manifest = (Get-ItemProperty -Path $key)."(default)"
+            Get-Content $manifest
+            # Send a "hello" through the registered launcher, as the browser would.
+            $launcher = (Get-Content $manifest | ConvertFrom-Json).path
+            python -c "import json,struct,subprocess,sys; m=json.dumps({'id':1,'op':'hello'}).encode(); o=subprocess.run([sys.argv[1]],input=struct.pack('@I',len(m))+m,capture_output=True,timeout=60).stdout; n=struct.unpack('@I',o[:4])[0]; r=json.loads(o[4:4+n]); print(r); sys.exit(0 if r['ok'] else 1)" $launcher
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+          ./install.ps1 -Uninstall

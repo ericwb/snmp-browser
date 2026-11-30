@@ -1,0 +1,23 @@
+name: 'Dependency Review'
+on: [pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-review:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 'Checkout Repository'
+        uses: actions/checkout@v7
+      - name: 'Dependency Review'
+        uses: actions/dependency-review-action@v5
+        with:
+          # This project is Apache-2.0. Permissive and weak-copyleft
+          # dependencies (pysnmp and pyasn1 are BSD-2-Clause, cryptography Apache-2.0 OR BSD-3-Clause)
+          # are fine; block strong-copyleft licenses that would force the
+          # combined work to be released under the GPL/AGPL/SSPL.
+          deny-licenses: >-
+            GPL-1.0-only, GPL-1.0-or-later, GPL-2.0-only, GPL-2.0-or-later,
+            GPL-3.0-only, GPL-3.0-or-later, AGPL-1.0-only, AGPL-1.0-or-later,
+            AGPL-3.0-only, AGPL-3.0-or-later, SSPL-1.0

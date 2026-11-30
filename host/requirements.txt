@@ -1,0 +1,8 @@
+# Minimum versions, not pins, so the helper installs from internal package
+# mirrors that lag behind PyPI. CI tests both these floors
+# (.github/workflows/ci.yml, "minimum dependencies") and the latest releases.
+pysnmp>=7.1.17
+pyasn1>=0.6.4
+# DES/3DES/AES privacy for SNMPv3 (pysnmp imports it lazily and only fails
+# when a privacy protocol is used). 43 added the "decrepit" DES/CFB module.
+cryptography>=43

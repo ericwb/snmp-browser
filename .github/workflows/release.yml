@@ -1,0 +1,116 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+  # Manual runs: with a tag, rebuild that tag and upload to its existing
+  # release; without one, build and package main as a dry run (no upload).
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to rebuild and upload to (e.g. v1.0.0). Leave empty for a dry run."
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      # Step-level env isn't visible to a step's `if:`, so expose this here.
+      AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG || github.ref }}
+
+      - name: Set version from tag
+        if: env.TAG != ''
+        run: |
+          VER="${TAG#v}"
+          # Extension versions are plain dotted integers (no -rc/-beta).
+          if ! [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag '$TAG' is not a version like v1.2.3"
+            exit 1
+          fi
+          echo "VER=$VER" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+
+      - name: Test
+        run: |
+          pip install -r host/requirements.txt pytest
+          pytest -q tests/test_host.py tests/test_build.py
+          node --test tests/
+          node scripts/compile-mibs.mjs --check
+
+      - name: Package
+        run: scripts/package.sh "${VER:-0.0.0}"
+
+      - name: Check stamped versions
+        run: |
+          want="${VER:-0.0.0}"
+          ver() { python3 -c 'import json,sys; m=json.load(sys.stdin); print(m["version"])'; }
+          got_chrome="$(unzip -p dist/snmp-browser-chrome-"$want".zip snmp-browser-chrome-"$want"/manifest.json | ver)"
+          got_store="$(unzip -p dist/snmp-browser-chrome-"$want"-webstore.zip manifest.json | python3 -c 'import json,sys; m=json.load(sys.stdin); assert "key" not in m; print(m["version"])')"
+          got_ff="$(unzip -p dist/snmp-browser-firefox-"$want".zip manifest.json | ver)"
+          got_host="$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import snmp_browser_host as h; print(h.__version__)' dist/stage/snmp-browser-helper-"$want"/host)"
+          echo "chrome $got_chrome, web store $got_store, firefox $got_ff, helper $got_host, expected $want"
+          [ "$got_chrome" = "$want" ] && [ "$got_store" = "$want" ] && [ "$got_ff" = "$want" ] && [ "$got_host" = "$want" ]
+
+      - name: web-ext lint (Firefox)
+        run: |
+          mkdir -p "$RUNNER_TEMP/ff" && unzip -q dist/snmp-browser-firefox-*.zip -d "$RUNNER_TEMP/ff"
+          npx --yes web-ext@8 lint --source-dir "$RUNNER_TEMP/ff" --warnings-as-errors=false
+
+      # Optional: have Mozilla sign the add-on for self-distribution (an
+      # "unlisted" AMO listing), so it installs permanently in release Firefox.
+      # Needs AMO API credentials in the AMO_JWT_ISSUER / AMO_JWT_SECRET secrets.
+      - name: Sign Firefox add-on (unlisted)
+        if: env.TAG != '' && env.AMO_JWT_ISSUER != ''
+        env:
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: |
+          npx --yes web-ext@8 sign --channel unlisted --source-dir "$RUNNER_TEMP/ff" \
+            --artifacts-dir "$RUNNER_TEMP/signed" --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET"
+          cp "$RUNNER_TEMP"/signed/*.xpi "dist/snmp-browser-firefox-$VER.xpi"
+          (cd dist && shasum -a 256 "snmp-browser-firefox-$VER.xpi" > "snmp-browser-firefox-$VER.xpi.sha256")
+
+      - name: Smoke test helper bundle
+        run: |
+          mkdir -p "$RUNNER_TEMP/bundle"
+          tar -C "$RUNNER_TEMP/bundle" -xzf dist/snmp-browser-helper-*.tar.gz
+          "$RUNNER_TEMP"/bundle/snmp-browser-helper-*/install.sh
+          "$RUNNER_TEMP"/bundle/snmp-browser-helper-*/install.sh --uninstall
+
+      - name: Attest build provenance
+        if: env.TAG != ''
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/snmp-browser-chrome-*.zip
+            dist/snmp-browser-firefox-*
+            dist/snmp-browser-helper-*.tar.gz
+            dist/snmp-browser-helper-*.zip
+
+      - name: Upload to release
+        if: env.TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" dist/snmp-browser-* --clobber
+
+      - name: Keep as workflow artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: snmp-browser-${{ env.VER || github.sha }}
+          path: dist/snmp-browser-*

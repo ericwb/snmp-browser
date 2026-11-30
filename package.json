@@ -1,0 +1,5 @@
+{
+  "name": "snmp-browser",
+  "private": true,
+  "type": "module"
+}

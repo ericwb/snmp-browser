@@ -1,0 +1,12 @@
+host/.venv/
+host/snmp_browser_host
+host/snmp_browser_host.bat
+host/snmp_browser_host.json
+__pycache__/
+.pytest_cache/
+*.crx
+*.pem
+dist/
+.venv-dev/
+build/
+node_modules/
