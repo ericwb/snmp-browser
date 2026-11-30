@@ -61,42 +61,91 @@ That keeps the helper down to pysnmp and its crypto dependency.
 ## Install
 
 Requires Firefox 128+ or Chrome 120+ (or a Chromium-based browser of the same
-vintage), and a supported Python release: 3.11 or newer. 3.10 and older are
-[end-of-life](https://devguide.python.org/versions/), and the installer won't
-use them.
+vintage). The helper needs Python 3.11 or newer; the one-command install
+provides a private one if you don't have it.
 
-1. Install the helper. This creates `host/.venv`, installs pysnmp into it,
-   registers the helper with Firefox and every Chromium-based browser it
-   finds, and builds both extensions into `build/`. No admin rights are
-   needed.
+1. **Add the extension.** Download it from the
+   [latest release](https://github.com/ericwb/snmp-browser/releases/latest).
+   - **Firefox:** open `snmp-browser-firefox-<ver>-signed.xpi` in Firefox.
+     Release Firefox only installs signed add-ons; see
+     [Firefox without a signed .xpi](#firefox-without-a-signed-xpi) if a release
+     has no `-signed.xpi`.
+   - **Chrome** (or Edge, Brave, ...): unzip `snmp-browser-chrome-<ver>.zip`
+     somewhere permanent, open `chrome://extensions`, turn on **Developer mode**,
+     click **Load unpacked**, and select the unzipped folder.
+
+2. **Install the helper with one command.** SNMP Browser opens after you add
+   it and shows this command for your system, with a **Copy** button. Paste it
+   into Terminal (macOS/Linux) or PowerShell (Windows); the page notices by
+   itself when the helper is ready.
 
    ```sh
-   ./install.sh                 # macOS / Linux
+   curl -fsSL https://github.com/ericwb/snmp-browser/releases/latest/download/get-helper.sh | sh
    ```
    ```powershell
-   powershell -ExecutionPolicy Bypass -File install.ps1   # Windows
+   irm https://github.com/ericwb/snmp-browser/releases/latest/download/get-helper.ps1 | iex
    ```
 
-2. Load the extension.
-   - **Chrome, Edge, Brave, Vivaldi**: open `chrome://extensions`
-     (`edge://extensions`, …), turn on **Developer mode**, click **Load
-     unpacked**, and select `build/chrome` (or the unzipped
-     `snmp-browser-chrome-<version>` folder from a release). Unpacked
-     extensions stay installed across restarts.
-   - **Firefox**: release Firefox only installs signed add-ons permanently.
-     Install `snmp-browser-firefox-<version>.xpi` from a release if one was
-     signed (see [Releases](#ci-and-releases)). Otherwise open
-     `about:debugging#/runtime/this-firefox`, click **Load Temporary
-     Add-on…** and pick `build/firefox/manifest.json`. A temporary add-on
-     lasts until Firefox restarts. Firefox Developer Edition, Nightly and ESR
-     can install the unsigned zip permanently if you set
-     `xpinstall.signatures.required` to `false` in `about:config`.
+   The command downloads the helper from the release that matches your
+   extension, checks its SHA-256, installs it into your user folder
+   (`~/Library/Application Support/SNMP Browser`, `~/.local/share/snmp-browser`
+   or `%LOCALAPPDATA%\SNMP Browser`) and registers it with Firefox, Chrome
+   and other Chromium-based browsers. No admin rights are needed. It uses
+   your Python 3.11 or newer if you have one (and your pip settings, such as
+   a company package mirror); otherwise it installs a private Python for the
+   helper with a pinned, checksum-verified [uv](https://github.com/astral-sh/uv),
+   without touching the rest of the system.
 
-The helper only accepts these extension IDs:
+   When you update the extension, SNMP Browser shows the same command again
+   if the helper needs updating too.
+
+To uninstall the helper:
+
+```sh
+curl -fsSL https://github.com/ericwb/snmp-browser/releases/latest/download/get-helper.sh | sh -s -- --uninstall
+```
+```powershell
+$env:SNMP_BROWSER_UNINSTALL = "1"; irm https://github.com/ericwb/snmp-browser/releases/latest/download/get-helper.ps1 | iex
+```
+
+### By hand
+
+Each release also has the helper bundles the command installs:
+`snmp-browser-helper-<ver>.tar.gz` (macOS/Linux) and `.zip` (Windows). Unpack
+one somewhere permanent and run its `install.sh` (or
+`powershell -ExecutionPolicy Bypass -File install.ps1`). This needs Python 3.11
+or newer. You don't need the `-webstore.zip` (for the Chrome Web Store) or the
+`.sha256` files (checksums).
+
+### From source
+
+```sh
+./install.sh          # the helper (install.ps1 on Windows); also builds build/chrome and build/firefox
+python3 scripts/build.py   # rebuild the extensions after changing the code
+```
+
+Then load `build/chrome` with **Load unpacked**, or `build/firefox/manifest.json`
+from `about:debugging#/runtime/this-firefox` -> **Load Temporary Add-on...**.
+Reload the extension after rebuilding. Source builds say version 0.0.0, which
+marks a development build.
+
+### Firefox without a signed .xpi
+
+Releases get a `-signed.xpi` when the repository has AMO API credentials (see
+[CI and releases](#ci-and-releases)). Without one, load the unsigned
+`snmp-browser-firefox-<ver>.xpi` (or `build/firefox/manifest.json`) from
+`about:debugging#/runtime/this-firefox` -> **Load Temporary Add-on...**; it
+lasts until Firefox restarts. Firefox Developer Edition, Nightly and ESR can
+install the unsigned `.xpi` permanently if you set
+`xpinstall.signatures.required` to `false` in `about:config`.
+
+### Extension IDs
+
+The helper only answers these extensions:
 
 | Browser | ID | Fixed by |
 |---|---|---|
-| Chrome & co. | `embjmimnijhhceoppbnloegdjeokpdib` | the public `key` in `extension/manifest.chrome.json` |
+| Chrome & co. | `embjmimnijhhceoppbnloegdjeokpdib` | the public `key` in `extension/manifest.chrome.json`, so unpacked installs always get it |
 | Firefox | `snmp-browser@ericwb.github.io` | `browser_specific_settings.gecko.id` in `extension/manifest.firefox.json` |
 
 If you install the extension under a different ID (for example from the
@@ -107,10 +156,8 @@ Chrome Web Store, which assigns its own), re-run the installer with that ID:
 powershell -ExecutionPolicy Bypass -File install.ps1 -ExtensionId <id> -FirefoxId <id>   # Windows
 ```
 
-If the helper is registered for the wrong ID, the connect page says so and
+If the helper is registered for the wrong ID, the setup card says so and
 shows the command to run.
-
-To uninstall the helper, run `./install.sh --uninstall` (or `install.ps1 -Uninstall`).
 
 ## Use
 
@@ -122,7 +169,7 @@ To uninstall the helper, run `./install.sh --uninstall` (or `install.ps1 -Uninst
   community (or v3 user) are filled in from it. If the URL has an OID, the
   browser opens it after connecting: tables in the Table tab, anything else
   as a walk.
-- **Firefox only**: `ext+snmp://…` links open in SNMP Browser
+- **Firefox only**: `ext+snmp://...` links open in SNMP Browser
   (`protocol_handlers`). Chrome extensions can't register URL schemes; paste
   the URL after the `snmp` keyword instead.
 
@@ -148,7 +195,7 @@ returned, so pressing it repeatedly steps through the agent's MIB.
 
 ```sh
 python3 -m venv .venv-dev && .venv-dev/bin/pip install -r host/requirements.txt pytest playwright flake8
-.venv-dev/bin/playwright install chromium    # only for the UI and end-to-end tests
+.venv-dev/bin/playwright install chromium firefox   # only for the UI and end-to-end tests
 .venv-dev/bin/pytest                         # helper, build, UI and Chrome E2E tests
 node --test tests/                           # MIB parser, value formatting, URLs, CSV
 python3 scripts/build.py                     # build/chrome and build/firefox
@@ -164,17 +211,20 @@ There are two browser test suites:
 
 - `tests/test_ui.py` serves the built extension over HTTP with a WebExtension
   shim that relays native messages to the real helper, then drives the page
-  with Playwright's Chromium. Every test runs twice: once with a Chrome-style
-  shim (`chrome.*`, errors in `runtime.lastError`) and once with a
-  Firefox-style shim (`browser.*`, errors in `port.error`).
+  with Playwright. Every test runs twice: in Chromium with a Chrome-style
+  shim (`chrome.*`, errors in `runtime.lastError`), and in Firefox with a
+  Firefox-style shim (`browser.*`, errors in `port.error`). This includes the
+  setup card: the command per OS, Copy, and the card going away once the
+  helper answers.
 - `tests/test_chrome_e2e.py` loads the built Chrome extension into a real
   Chromium with a throwaway profile, registers the helper in that profile's
   `NativeMessagingHosts`, and connects through Chromium's own native
   messaging. It checks the manifest, the fixed extension ID, the service
-  worker, `chrome.storage`, and the `allowed_origins` check. It runs on macOS
-  and Linux. Set `E2E_HEADED=1` to watch it.
+  worker, `chrome.storage`, the `allowed_origins` check, and that installing
+  the extension opens SNMP Browser. It runs on macOS and Linux. Set
+  `E2E_HEADED=1` to watch it.
 
-Playwright can't load an unsigned add-on into Firefox, so CI checks the
+Playwright can't load an unsigned add-on into Firefox, so CI also checks the
 Firefox build with Mozilla's [`web-ext lint`](https://extensionworkshop.com/documentation/develop/web-ext-command-reference/#web-ext-lint).
 To try it in a real Firefox, run `npx web-ext run --source-dir build/firefox`.
 
@@ -223,15 +273,19 @@ per-browser part:
     again with every dependency at its minimum version.
   - The Playwright UI tests and the real-Chromium end-to-end tests, with
     screenshots kept as an artifact.
-  - The installers on all three OSes.
+  - The installers on all three OSes, and the one-command installers
+    (`curl | sh`, `irm | iex`) against a release built from the commit, with
+    both an existing and a private Python.
 - **Releases** (`.github/workflows/release.yml`): publish a GitHub release with
   a tag such as `v1.2.0`. The workflow then:
   - stamps the version into both extensions and the helper, and runs the tests;
   - builds the artifacts with `scripts/package.sh`;
+  - smoke-tests the one-command helper install against the built release;
   - if the `AMO_JWT_ISSUER` / `AMO_JWT_SECRET` secrets are set, has Mozilla
-    sign the Firefox add-on as an unlisted (self-distributed) `.xpi`;
-  - writes SHA-256 files, attests build provenance, and uploads everything to
-    the release.
+    sign the Firefox add-on as an unlisted (self-distributed)
+    `-signed.xpi`;
+  - writes SHA-256 files, attests build provenance, uploads everything to
+    the release, and adds an Install section to the release notes.
 
   Run it by hand with a tag to rebuild that release, or with no tag for a dry
   run.
@@ -242,12 +296,17 @@ A release contains:
 |---|---|
 | `snmp-browser-chrome-<ver>.zip` | the Chrome extension in a `snmp-browser-chrome-<ver>/` folder: unzip, then **Load unpacked**. Keeps the manifest `key`, so its ID matches the helper installer. |
 | `snmp-browser-chrome-<ver>-webstore.zip` | the same without `key`, ready to upload to the Chrome Web Store dashboard |
-| `snmp-browser-firefox-<ver>.zip` | the unsigned Firefox add-on, ready for AMO |
-| `snmp-browser-firefox-<ver>.xpi` | the same, signed by Mozilla (only when the AMO secrets are configured) |
-| `snmp-browser-helper-<ver>.tar.gz` / `.zip` | the helper and its installers |
+| `snmp-browser-firefox-<ver>.xpi` | the Firefox add-on (unsigned) |
+| `snmp-browser-firefox-<ver>-signed.xpi` | the same, signed by Mozilla (when the AMO secrets are set) |
+| `snmp-browser-helper-<ver>.tar.gz` / `.zip` | the helper and its installers, for both browsers |
+| `get-helper.sh` / `get-helper.ps1` | the one-command helper install for this release (what the extension shows) |
 
 `scripts/package.sh [version]` builds the same artifacts (except the signed
 `.xpi`) locally into `dist/`.
+
+Chrome only installs `.crx` packages from the Chrome Web Store (or through
+enterprise policy), so releases don't include one. If you publish to the store,
+add the store's ID to the helper with `--extension-id`.
 
 ### Versioning
 
@@ -262,8 +321,8 @@ helper (`__version__`), and names the artifacts after it.
 - In the source tree, the manifest and the helper always say `0.0.0`, which
   marks a development build. Don't edit them by hand.
 - The Device tab shows the extension's and the helper's versions. If a released
-  extension finds a helper from a different release, the connect page tells you
-  to install the matching helper bundle. Development builds are exempt.
+  extension finds a helper from a different release, the setup card shows the
+  command that installs the matching helper. Development builds are exempt.
 
 ### Layout
 
@@ -283,8 +342,9 @@ mibs/                     MIB sources for the bundle
 host/
   snmp_browser_host.py    the native helper (pysnmp)
   requirements.txt
-install.sh / install.ps1
+install.sh / install.ps1  register the helper (run from a source checkout or a bundle)
 scripts/
+  get-helper.sh / .ps1    one-command install: fetch a release's helper bundle, then install it
   build.py                build/chrome and build/firefox
   compile-mibs.mjs        mibs/ -> extension/mibs/standard.json
   package.sh              release artifacts

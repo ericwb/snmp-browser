@@ -2,7 +2,7 @@ import { SnmpHost, HostMissingError, ext } from "./native.js";
 import { MibTree, parseMib } from "./smi.js";
 import {
   parseTarget, formatValue, decodeIndex, toCsv, vendorFor, decodeServices, compareOids, formatTimeTicks,
-  hexDump,
+  hexDump, helperCommand,
 } from "./snmp-util.js";
 
 /* =====================================================================
@@ -136,20 +136,99 @@ function addonVersion() {
   }
 }
 
-/** Warn when the extension and helper come from different releases. */
-function checkVersions(hello) {
+/** Whether the extension and helper come from the same release (development builds always match). */
+function versionsMatch(hello) {
   const addon = addonVersion();
   const helper = hello && hello.version;
-  const box = $("#version-warning");
-  if (!addon || addon === DEV_VERSION || helper === DEV_VERSION || helper === addon) {
-    box.hidden = true;
-    return;
+  return !addon || addon === DEV_VERSION || helper === DEV_VERSION || helper === addon;
+}
+
+/* =====================================================================
+ * Helper setup: when the helper is missing, outdated or broken, show the
+ * one command that installs it for this OS, and watch until it answers.
+ * ===================================================================== */
+
+const OPEN_TERMINAL = {
+  mac: "Open Terminal: press ⌘ Space, type Terminal and press Return.",
+  win: "Open PowerShell: press the Windows key, type PowerShell and press Enter.",
+  linux: "Open a terminal.",
+};
+
+const SETUP_TITLES = {
+  missing: "One more step: install the SNMP helper",
+  update: "Update the SNMP helper",
+  broken: "The SNMP helper didn't start: reinstall it",
+};
+
+let helperWatch = null;
+
+async function showSetup(mode, detail) {
+  let os = "mac";
+  try {
+    os = (await ext.runtime.getPlatformInfo()).os;
+  } catch {
+    /* keep the default */
   }
-  box.textContent =
-    `This extension is version ${addon}, but the installed SNMP helper is ` +
-    (helper ? `version ${helper}. ` : "from an older release. ") +
-    `Install snmp-browser-helper-${addon} from the same release and run its installer.`;
-  box.hidden = false;
+  $("#setup-title").textContent = SETUP_TITLES[mode];
+  $("#setup-open").textContent = OPEN_TERMINAL[os] || OPEN_TERMINAL.linux;
+  $("#setup-enter").textContent = os === "mac" ? "Return" : "Enter";
+  $("#setup-cmd").textContent = helperCommand(os, addonVersion());
+  $("#setup-detail").textContent = detail || "";
+  $("#setup").dataset.mode = mode;
+  $("#setup").hidden = false;
+  if (!helperWatch) helperWatch = setInterval(checkHelper, 2000);
+}
+
+function hideSetup() {
+  const wasShown = !$("#setup").hidden;
+  $("#setup").hidden = true;
+  clearInterval(helperWatch);
+  helperWatch = null;
+  return wasShown;
+}
+
+/** Ask the helper for its version; show or hide the setup card to match. */
+async function checkHelper() {
+  if (document.hidden && helperWatch) return; // check again when the tab is visible
+  const probe = new SnmpHost();
+  try {
+    const hello = await probe.request("hello");
+    state.helper = hello;
+    if (versionsMatch(hello)) {
+      if (hideSetup()) toast("The SNMP helper is ready. You can connect now.");
+    } else {
+      showSetup(
+        "update",
+        hello.version
+          ? `SNMP Browser is version ${addonVersion()}, but the helper is version ${hello.version}.`
+          : `SNMP Browser is version ${addonVersion()}, but the helper is from an older release.`,
+      );
+    }
+  } catch (err) {
+    showSetup(err instanceof HostMissingError ? "missing" : "broken", err.message);
+  } finally {
+    probe.close();
+  }
+}
+
+async function copySetupCommand() {
+  const text = $("#setup-cmd").textContent;
+  const btn = $("#btn-copy-cmd");
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    // Fall back to selecting the command so the user can copy it.
+    const range = document.createRange();
+    range.selectNodeContents($("#setup-cmd"));
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+    if (!document.execCommand("copy")) {
+      toast("Press ⌘C or Ctrl+C to copy the selected command");
+      return;
+    }
+  }
+  btn.textContent = "Copied";
+  setTimeout(() => (btn.textContent = "Copy"), 2000);
 }
 
 /* =====================================================================
@@ -372,8 +451,7 @@ async function connect(ev) {
     onConnected(info);
   } catch (err) {
     if (err instanceof HostMissingError) {
-      $("#host-missing").hidden = false;
-      $("#host-missing-detail").textContent = err.message;
+      showSetup("missing", err.message);
     } else {
       showError("#connect-error", err);
     }
@@ -1259,21 +1337,13 @@ function init() {
   // Load MIBs in the background so the first connect is quick.
   buildMibTree().catch(() => {});
 
-  // Probe the helper so a missing install is reported before the user types a secret.
-  const probe = new SnmpHost();
-  probe
-    .request("hello")
-    .then((hello) => {
-      state.helper = hello;
-      checkVersions(hello);
-    })
-    .catch((err) => {
-      if (err instanceof HostMissingError) {
-        $("#host-missing").hidden = false;
-        $("#host-missing-detail").textContent = err.message;
-      }
-    })
-    .finally(() => probe.close());
+  // Check the helper up front, so a missing or outdated one is reported
+  // (with the command that fixes it) before the user types a secret.
+  $("#btn-copy-cmd").addEventListener("click", copySetupCommand);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && helperWatch) checkHelper();
+  });
+  checkHelper();
 }
 
 init();

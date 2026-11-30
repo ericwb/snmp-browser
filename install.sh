@@ -8,6 +8,9 @@
 #   ./install.sh --firefox-id <id> [...]          also allow another Firefox add-on ID
 #   ./install.sh --uninstall
 #
+# It is also what the one-command install (scripts/get-helper.sh) runs after
+# unpacking a release's helper bundle; PYTHON=<path> picks the interpreter.
+#
 # It creates a private Python virtualenv in host/.venv, installs pysnmp into
 # it, and registers host/snmp_browser_host with each installed browser via a
 # native messaging manifest in your home directory. No root access is needed.
@@ -48,14 +51,12 @@ case "$(uname -s)" in
     BASE="$HOME/Library/Application Support"
     BROWSERS=("Google/Chrome" "Google/Chrome Beta" "Google/Chrome Canary" "Chromium"
               "Microsoft Edge" "BraveSoftware/Brave-Browser" "Vivaldi")
-    FIREFOX_PARENT="$HOME/Library/Application Support/Mozilla"
-    FIREFOX_DIR="$FIREFOX_PARENT/NativeMessagingHosts" ;;
+    FIREFOX_DIR="$HOME/Library/Application Support/Mozilla/NativeMessagingHosts" ;;
   Linux)
     BASE="${XDG_CONFIG_HOME:-$HOME/.config}"
     BROWSERS=("google-chrome" "google-chrome-beta" "google-chrome-unstable" "chromium"
               "microsoft-edge" "BraveSoftware/Brave-Browser" "vivaldi")
-    FIREFOX_PARENT="$HOME/.mozilla"
-    FIREFOX_DIR="$FIREFOX_PARENT/native-messaging-hosts" ;;
+    FIREFOX_DIR="$HOME/.mozilla/native-messaging-hosts" ;;
   *) echo "Unsupported OS: $(uname -s). On Windows run install.ps1." >&2; exit 1 ;;
 esac
 
@@ -72,19 +73,13 @@ if [[ $UNINSTALL == 1 ]]; then
   exit 0
 fi
 
-# Register with every Chromium browser that has a profile directory, and with
-# Firefox if it has been run. If none has, register with both Chrome and
-# Firefox so it works once either is first run.
-CHROME_TARGETS=()
-for b in "${BROWSERS[@]}"; do
-  [[ -d "$BASE/$b" ]] && CHROME_TARGETS+=("$BASE/$b/NativeMessagingHosts")
+# Always register with Firefox and Chrome (a manifest for a browser that isn't
+# installed is harmless, and it works once that browser is), plus every other
+# Chromium-based browser that has a profile directory.
+CHROME_TARGETS=("$BASE/${BROWSERS[0]}/NativeMessagingHosts")
+for b in "${BROWSERS[@]:1}"; do
+  if [[ -d "$BASE/$b" ]]; then CHROME_TARGETS+=("$BASE/$b/NativeMessagingHosts"); fi
 done
-FIREFOX=0
-[[ -d "$FIREFOX_PARENT" ]] && FIREFOX=1
-if [[ ${#CHROME_TARGETS[@]} -eq 0 && $FIREFOX == 0 ]]; then
-  CHROME_TARGETS=("$BASE/${BROWSERS[0]}/NativeMessagingHosts")
-  FIREFOX=1
-fi
 
 # Oldest Python release that is still supported upstream (3.10 reached
 # end-of-life on 2026-10-01). Bump this as releases age out:
@@ -150,11 +145,9 @@ for dir in "${CHROME_TARGETS[@]}"; do
   write_manifest "$dir/$NAME.json" chrome "${EXT_IDS[@]}"
   echo "Registered $dir/$NAME.json"
 done
-if [[ $FIREFOX == 1 ]]; then
-  mkdir -p "$FIREFOX_DIR"
-  write_manifest "$FIREFOX_DIR/$NAME.json" firefox "${FIREFOX_IDS[@]}"
-  echo "Registered $FIREFOX_DIR/$NAME.json"
-fi
+mkdir -p "$FIREFOX_DIR"
+write_manifest "$FIREFOX_DIR/$NAME.json" firefox "${FIREFOX_IDS[@]}"
+echo "Registered $FIREFOX_DIR/$NAME.json"
 
 # Smoke test: send a "hello" message through the launcher, passing the
 # caller origin as its first argument as Chrome does.
@@ -171,14 +164,16 @@ PY
 
 echo "Allowed Chrome extension IDs: ${EXT_IDS[*]}"
 echo "Allowed Firefox add-on IDs:   ${FIREFOX_IDS[*]}"
+# get-helper.sh prints its own closing message.
+[[ -z "${SNMP_BROWSER_VIA_GET_HELPER:-}" ]] || exit 0
 echo
 if [[ -f "$ROOT/scripts/build.py" ]]; then
   "$VENV/bin/python" "$ROOT/scripts/build.py" >/dev/null
   echo "Built the extensions in $ROOT/build. Next, load one:"
-  echo "  Chrome:  chrome://extensions → Developer mode → Load unpacked → $ROOT/build/chrome"
-  echo "  Firefox: about:debugging#/runtime/this-firefox → Load Temporary Add-on → $ROOT/build/firefox/manifest.json"
+  echo "  Chrome:  chrome://extensions -> Developer mode -> Load unpacked -> $ROOT/build/chrome"
+  echo "  Firefox: about:debugging#/runtime/this-firefox -> Load Temporary Add-on -> $ROOT/build/firefox/manifest.json"
 else
-  echo "Next, load the extension from the same release:"
-  echo "  Chrome:  unzip snmp-browser-chrome-<version>.zip, then chrome://extensions → Developer mode → Load unpacked"
-  echo "  Firefox: install snmp-browser-firefox-<version>.xpi (signed) or load it from about:debugging"
+  echo "Next: install the SNMP Browser extension from the same release:"
+  echo "  Firefox: open snmp-browser-firefox-<version>-signed.xpi in Firefox"
+  echo "  Chrome:  unzip snmp-browser-chrome-<version>.zip, then chrome://extensions -> Developer mode -> Load unpacked"
 fi

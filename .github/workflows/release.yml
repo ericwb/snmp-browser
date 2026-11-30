@@ -63,15 +63,15 @@ jobs:
           ver() { python3 -c 'import json,sys; m=json.load(sys.stdin); print(m["version"])'; }
           got_chrome="$(unzip -p dist/snmp-browser-chrome-"$want".zip snmp-browser-chrome-"$want"/manifest.json | ver)"
           got_store="$(unzip -p dist/snmp-browser-chrome-"$want"-webstore.zip manifest.json | python3 -c 'import json,sys; m=json.load(sys.stdin); assert "key" not in m; print(m["version"])')"
-          got_ff="$(unzip -p dist/snmp-browser-firefox-"$want".zip manifest.json | ver)"
+          got_ff="$(unzip -p dist/snmp-browser-firefox-"$want".xpi manifest.json | ver)"
           got_host="$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import snmp_browser_host as h; print(h.__version__)' dist/stage/snmp-browser-helper-"$want"/host)"
           echo "chrome $got_chrome, web store $got_store, firefox $got_ff, helper $got_host, expected $want"
           [ "$got_chrome" = "$want" ] && [ "$got_store" = "$want" ] && [ "$got_ff" = "$want" ] && [ "$got_host" = "$want" ]
 
       - name: web-ext lint (Firefox)
         run: |
-          mkdir -p "$RUNNER_TEMP/ff" && unzip -q dist/snmp-browser-firefox-*.zip -d "$RUNNER_TEMP/ff"
-          npx --yes web-ext@8 lint --source-dir "$RUNNER_TEMP/ff" --warnings-as-errors=false
+          mkdir -p "$RUNNER_TEMP/ff" && unzip -q dist/snmp-browser-firefox-*.xpi -d "$RUNNER_TEMP/ff"
+          npx --yes web-ext@10.8.0 lint --source-dir "$RUNNER_TEMP/ff" --warnings-as-errors=false
 
       # Optional: have Mozilla sign the add-on for self-distribution (an
       # "unlisted" AMO listing), so it installs permanently in release Firefox.
@@ -81,10 +81,10 @@ jobs:
         env:
           AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
         run: |
-          npx --yes web-ext@8 sign --channel unlisted --source-dir "$RUNNER_TEMP/ff" \
+          npx --yes web-ext@10.8.0 sign --channel unlisted --source-dir "$RUNNER_TEMP/ff" \
             --artifacts-dir "$RUNNER_TEMP/signed" --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET"
-          cp "$RUNNER_TEMP"/signed/*.xpi "dist/snmp-browser-firefox-$VER.xpi"
-          (cd dist && shasum -a 256 "snmp-browser-firefox-$VER.xpi" > "snmp-browser-firefox-$VER.xpi.sha256")
+          cp "$RUNNER_TEMP"/signed/*.xpi "dist/snmp-browser-firefox-$VER-signed.xpi"
+          (cd dist && shasum -a 256 "snmp-browser-firefox-$VER-signed.xpi" > "snmp-browser-firefox-$VER-signed.xpi.sha256")
 
       - name: Smoke test helper bundle
         run: |
@@ -92,6 +92,16 @@ jobs:
           tar -C "$RUNNER_TEMP/bundle" -xzf dist/snmp-browser-helper-*.tar.gz
           "$RUNNER_TEMP"/bundle/snmp-browser-helper-*/install.sh
           "$RUNNER_TEMP"/bundle/snmp-browser-helper-*/install.sh --uninstall
+
+      - name: Smoke test the one-command helper install
+        run: |
+          set -o pipefail  # fail when the installer in `curl | sh` fails
+          # Exactly what users run, but fetching this build from a local server.
+          (cd dist && python -m http.server 8765 --bind 127.0.0.1 >/dev/null 2>&1 &)
+          for i in $(seq 30); do curl -fs -o /dev/null http://127.0.0.1:8765/ && break; sleep 1; done
+          curl -fsSL http://127.0.0.1:8765/get-helper.sh | SNMP_BROWSER_DOWNLOAD=http://127.0.0.1:8765 sh
+          python tests/hello_via_manifest.py "$HOME/.mozilla/native-messaging-hosts/snmp_browser_host.json"
+          curl -fsSL http://127.0.0.1:8765/get-helper.sh | sh -s -- --uninstall
 
       - name: Attest build provenance
         if: env.TAG != ''
@@ -102,15 +112,50 @@ jobs:
             dist/snmp-browser-firefox-*
             dist/snmp-browser-helper-*.tar.gz
             dist/snmp-browser-helper-*.zip
+            dist/get-helper.*
 
       - name: Upload to release
         if: env.TAG != ''
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" dist/snmp-browser-* --clobber
+        run: gh release upload "$TAG" dist/snmp-browser-* dist/get-helper.* --clobber
+
+      - name: Add install instructions to the release notes
+        if: env.TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$TAG" --json body --jq .body > "$RUNNER_TEMP/notes.md"
+          if ! grep -q '<!-- install -->' "$RUNNER_TEMP/notes.md"; then
+            if [ -f "dist/snmp-browser-firefox-$VER-signed.xpi" ]; then ff="snmp-browser-firefox-$VER-signed.xpi"; else ff="snmp-browser-firefox-$VER.xpi"; fi
+            {
+              echo '<!-- install -->'
+              echo '## Install'
+              echo
+              echo '1. **Firefox:** open `'"$ff"'` in Firefox.'
+              echo '   **Chrome / Edge:** unzip `snmp-browser-chrome-'"$VER"'.zip`, then `chrome://extensions` -> Developer mode -> **Load unpacked**.'
+              echo '2. SNMP Browser opens and shows the one command that installs its helper. Or run it now:'
+              echo
+              echo '   macOS / Linux (Terminal):'
+              echo '   ```sh'
+              echo "   curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/get-helper.sh | sh"
+              echo '   ```'
+              echo '   Windows (PowerShell):'
+              echo '   ```powershell'
+              echo "   irm https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/get-helper.ps1 | iex"
+              echo '   ```'
+              echo
+              echo 'The other files are for manual installs and checks: `snmp-browser-helper-*` (the helper bundles the command installs), `*-webstore.zip` (Chrome Web Store upload), `*.sha256` (checksums).'
+              echo
+              cat "$RUNNER_TEMP/notes.md"
+            } > "$RUNNER_TEMP/new-notes.md"
+            gh release edit "$TAG" --notes-file "$RUNNER_TEMP/new-notes.md"
+          fi
 
       - name: Keep as workflow artifact
         uses: actions/upload-artifact@v7
         with:
           name: snmp-browser-${{ env.VER || github.sha }}
-          path: dist/snmp-browser-*
+          path: |
+            dist/snmp-browser-*
+            dist/get-helper.*

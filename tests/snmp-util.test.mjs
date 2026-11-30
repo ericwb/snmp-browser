@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   parseTarget, applyOctetHint, applyIntegerHint, formatTimeTicks, formatDateAndTime, formatValue,
-  decodeIndex, toCsv, vendorFor, decodeServices, hexToBytes, groupDigits,
+  decodeIndex, toCsv, vendorFor, decodeServices, hexToBytes, groupDigits, helperCommand,
 } from "../extension/snmp-util.js";
 
 test("parseTarget", () => {
@@ -99,4 +99,19 @@ test("vendor and services", () => {
   assert.equal(vendorFor("1.3.6.1.2.1"), null);
   assert.deepEqual(decodeServices("72"), ["end-to-end", "applications"]);
   assert.equal(groupDigits("123"), "123");
+});
+
+test("helperCommand picks the installer for the OS and the matching release", () => {
+  assert.equal(
+    helperCommand("mac", "1.2.3"),
+    "curl -fsSL https://github.com/ericwb/snmp-browser/releases/download/v1.2.3/get-helper.sh | sh",
+  );
+  assert.equal(
+    helperCommand("linux", "0.0.0"),
+    "curl -fsSL https://github.com/ericwb/snmp-browser/releases/latest/download/get-helper.sh | sh",
+  );
+  assert.equal(
+    helperCommand("win", "1.2.3"),
+    "irm https://github.com/ericwb/snmp-browser/releases/download/v1.2.3/get-helper.ps1 | iex",
+  );
 });
