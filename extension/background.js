@@ -5,6 +5,7 @@
  * - Address bar: type `snmp`, then Tab or Space, then an agent such as
  *   `switch1`, `10.0.0.1:1161` or `snmp://public@router/1.3.6.1.2.1.2.2`.
  * - Firefox also opens ext+snmp:// links (manifest protocol_handlers).
+ * - First install: opens SNMP Browser, which guides the helper install.
  */
 
 const api = globalThis.browser ?? globalThis.chrome;
@@ -27,4 +28,10 @@ api.omnibox.setDefaultSuggestion({
 
 api.omnibox.onInputEntered.addListener((text, disposition) => {
   openBrowser(text.trim() || null, disposition);
+});
+
+// First install: open SNMP Browser, which walks the user through installing
+// the helper if it isn't there yet.
+api.runtime.onInstalled.addListener(({ reason }) => {
+  if (reason === "install") openBrowser(null, "newForegroundTab");
 });

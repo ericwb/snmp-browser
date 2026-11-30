@@ -17,6 +17,7 @@ import json
 import os
 import stat
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -84,7 +85,7 @@ def test_extension_talks_to_helper(tmp_path, built, agent):
             page.click("#btn-connect")
             page.wait_for_selector("#view-browse:not([hidden])")
             assert "PySNMP" in page.text_content("#device-system")
-            assert page.locator("#host-missing").is_hidden()
+            assert page.locator("#setup").is_hidden()
 
             # The saved agent went through the real chrome.storage.local,
             # without the community string.
@@ -106,7 +107,33 @@ def test_helper_for_other_extension_is_forbidden(tmp_path, built):
             _extension_id(ctx)
             page = ctx.new_page()
             page.goto(f"chrome-extension://{EXT_ID}/browser.html")
-            page.wait_for_selector("#host-missing:not([hidden])")
-            assert f"--extension-id {EXT_ID}" in page.text_content("#host-missing-detail")
+            page.wait_for_selector("#setup:not([hidden])")
+            assert f"--extension-id {EXT_ID}" in page.text_content("#setup-detail")
+        finally:
+            ctx.close()
+
+
+def test_first_install_opens_snmp_browser(tmp_path, built):
+    """Installing the extension opens SNMP Browser, which then guides the
+    helper install (here the helper isn't registered, so the setup shows)."""
+    profile = tmp_path / "profile"
+    profile.mkdir()
+    with pw.sync_playwright() as p:
+        ctx = _launch(p, profile, built["chrome"])
+        try:
+            worker = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event("serviceworker")
+            url = f"chrome-extension://{EXT_ID}/browser.html"
+            # Playwright doesn't report tabs an extension opened before it
+            # attached, so ask the extension which tabs exist.
+            deadline = time.time() + 15
+            tabs = []
+            while time.time() < deadline and url not in tabs:
+                tabs = worker.evaluate("chrome.tabs.query({}).then((t) => t.map((x) => x.url || x.pendingUrl))")
+                time.sleep(0.2)
+            assert url in tabs, tabs
+            page = ctx.new_page()
+            page.goto(url)
+            page.wait_for_selector("#setup:not([hidden])")
+            assert "get-helper.sh | sh" in page.text_content("#setup-cmd")
         finally:
             ctx.close()

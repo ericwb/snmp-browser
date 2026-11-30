@@ -6,7 +6,10 @@
 #                                                                             Chrome Web Store build)
 #   powershell -ExecutionPolicy Bypass -File install.ps1 -FirefoxId <id>      also allow another Firefox add-on ID
 #   powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall
-param([switch]$Uninstall, [string[]]$ExtensionId = @(), [string[]]$FirefoxId = @())
+#   ... -Python <path to python.exe>    use this Python (3.11+) instead of searching
+#   ... -Quiet                          skip the "Next:" hints (used by get-helper.ps1)
+param([switch]$Uninstall, [string[]]$ExtensionId = @(), [string[]]$FirefoxId = @(), [string]$Python = "",
+      [switch]$Quiet)
 $ErrorActionPreference = "Stop"
 
 $Name = "snmp_browser_host"
@@ -60,6 +63,7 @@ if (Get-Command python -ErrorAction SilentlyContinue) { $Candidates += ,@("pytho
 
 $PyExe = $null
 $PyArgs = @()
+if ($Python) { $Candidates = @(,@($Python)) }
 foreach ($c in $Candidates) {
   $exe = $c[0]
   $extra = @($c | Select-Object -Skip 1)
@@ -67,6 +71,7 @@ foreach ($c in $Candidates) {
   if ($LASTEXITCODE -eq 0) { $PyExe = $exe; $PyArgs = $extra; break }
 }
 if (-not $PyExe) {
+  if ($Python) { Write-Error "$Python is not Python 3.$MinMinor or newer."; exit 1 }
   Write-Error "Python 3.$MinMinor or newer is required; older releases are end-of-life. Install a current Python from python.org."
   exit 1
 }
@@ -85,6 +90,12 @@ if (-not (Test-Path $VenvPython)) {
 & $VenvPython -m pip install --quiet --disable-pip-version-check -r (Join-Path $HostDir "requirements.txt")
 if ($LASTEXITCODE -ne 0) { Write-Error "Installing the helper's Python packages failed."; exit 1 }
 
+# Browsers parse these manifests as plain JSON, which may not start with a
+# byte-order mark; Windows PowerShell 5.1's "-Encoding UTF8" writes one.
+function Write-Utf8NoBom([string]$Path) {
+  [System.IO.File]::WriteAllText($Path, ($input | Out-String), (New-Object System.Text.UTF8Encoding $false))
+}
+
 Set-Content -Encoding ASCII -Path $Launcher -Value "@echo off`r`n`"$VenvPython`" -I `"$HostDir\snmp_browser_host.py`" %*"
 
 @{
@@ -93,7 +104,7 @@ Set-Content -Encoding ASCII -Path $Launcher -Value "@echo off`r`n`"$VenvPython`"
   path = $Launcher
   type = "stdio"
   allowed_origins = @($ExtIds | ForEach-Object { "chrome-extension://$_/" })
-} | ConvertTo-Json | Set-Content -Encoding UTF8 -Path $ChromeManifest
+} | ConvertTo-Json | Write-Utf8NoBom $ChromeManifest
 
 @{
   name = $Name
@@ -101,7 +112,7 @@ Set-Content -Encoding ASCII -Path $Launcher -Value "@echo off`r`n`"$VenvPython`"
   path = $Launcher
   type = "stdio"
   allowed_extensions = @($FfIds)
-} | ConvertTo-Json | Set-Content -Encoding UTF8 -Path $FirefoxManifest
+} | ConvertTo-Json | Write-Utf8NoBom $FirefoxManifest
 
 foreach ($k in $ChromeKeys) {
   New-Item -Force -Path $k | Out-Null
@@ -113,6 +124,7 @@ Write-Host "Registered $ChromeManifest for Chrome, Chromium, Edge, Brave and Viv
 Write-Host "Registered $FirefoxManifest for Firefox"
 Write-Host "Allowed Chrome extension IDs: $($ExtIds -join ', ')"
 Write-Host "Allowed Firefox add-on IDs:   $($FfIds -join ', ')"
+if ($Quiet) { exit 0 }
 $Build = Join-Path $Root "scripts\build.py"
 if (Test-Path $Build) {
   & $VenvPython $Build | Out-Null
@@ -120,5 +132,7 @@ if (Test-Path $Build) {
   Write-Host "  Chrome:  chrome://extensions -> Developer mode -> Load unpacked -> $Root\build\chrome"
   Write-Host "  Firefox: about:debugging#/runtime/this-firefox -> Load Temporary Add-on -> $Root\build\firefox\manifest.json"
 } else {
-  Write-Host "Next: load snmp-browser-chrome-<version>.zip (unzipped) in chrome://extensions, or install snmp-browser-firefox-<version>.xpi in Firefox."
+  Write-Host "Next: install the SNMP Browser extension from the same release:"
+  Write-Host "  Firefox: open snmp-browser-firefox-<version>-signed.xpi in Firefox"
+  Write-Host "  Chrome:  unzip snmp-browser-chrome-<version>.zip, then chrome://extensions -> Developer mode -> Load unpacked"
 }

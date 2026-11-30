@@ -304,6 +304,32 @@ table.attrs { background: var(--panel); border: 1px solid var(--border); border-
 .stat .k { font-size: 12px; color: var(--muted); }
 .stat .v { font-weight: 600; margin-top: 2px; word-break: break-word; }
 
+/* ------------------------------------------------------------- setup */
+.setup {
+  margin-top: 16px; padding: 16px 18px; border-radius: 10px;
+  background: var(--accent-soft); border: 1px solid var(--accent);
+}
+.setup h2 { margin: 0 0 6px; font-size: 17px; }
+.setup p { margin: 6px 0; }
+.setup-steps { margin: 10px 0 8px; padding-left: 20px; }
+.setup-steps li { margin: 3px 0; }
+.setup-cmd {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 8px 8px 12px; border-radius: 8px;
+  background: var(--panel); border: 1px solid var(--border);
+}
+.setup-cmd code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; font-size: 12.5px; }
+.setup-wait { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+.setup details { margin-top: 6px; }
+.setup details p { margin: 6px 0 0; white-space: pre-line; }
+.spinner {
+  width: 12px; height: 12px; border-radius: 50%; flex: none;
+  border: 2px solid var(--border); border-top-color: var(--accent);
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+
 .toast {
   position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
   background: var(--text); color: var(--bg); padding: 8px 16px; border-radius: 8px; box-shadow: var(--shadow);

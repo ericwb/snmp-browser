@@ -4,11 +4,12 @@ agent, driven with Playwright's Chromium.
 The page is served over HTTP with a small WebExtension shim whose
 connectNative() relays messages to a helper subprocess through /native, so
 everything except the browser's own native-messaging plumbing is exercised.
-The shim comes in two flavours: Chrome (`chrome.*`, errors in
-runtime.lastError) and Firefox (`browser.*`, errors in port.error).
+The shim comes in two flavours, each run in its own engine: Chrome
+(`chrome.*`, errors in runtime.lastError) in Playwright's Chromium, and
+Firefox (`browser.*`, errors in port.error) in Playwright's Firefox.
 
 Run with:  pytest tests/test_ui.py   (needs `pip install playwright` and
-`playwright install chromium`). Set UI_SHOTS=dir to keep screenshots and
+`playwright install chromium firefox`). Set UI_SHOTS=dir to keep screenshots and
 UI_SCHEME=dark to test dark mode.
 """
 
@@ -39,6 +40,7 @@ SHIM = """
       lastError: undefined,
       getURL: (p) => new URL(p, location.href).href,
       getManifest: () => ({ version: window.__addonVersion || "0.0.0" }),
+      getPlatformInfo: async () => ({ os: window.__os || "mac", arch: "x86-64" }),
       connectNative() {
         const onMsg = [], onDisc = [];
         const port = {
@@ -67,7 +69,10 @@ SHIM = """
                   fr.result.version = window.__helperVersion;
                 }
                 onMsg.forEach((f) => f(fr));
-              }));
+              }))
+              // A reload aborts requests from the previous page; Firefox reports
+              // that as an unhandled rejection. (Real browsers have no fetch here.)
+              .catch(() => {});
           },
           disconnect() {},
         };
@@ -138,7 +143,14 @@ def _page(built, flavour):
     server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(bridge, built[flavour]))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     p = pw.sync_playwright().start()
-    browser = p.chromium.launch()
+    engine = "firefox" if flavour == "firefox" else "chromium"
+    try:
+        browser = getattr(p, engine).launch()
+    except Exception as exc:  # engine not installed
+        p.stop()
+        server.shutdown()
+        bridge.close()
+        pytest.skip(f"Playwright {engine} unavailable: {exc}")
     ctx = browser.new_context(
         viewport={"width": 1360, "height": 860}, color_scheme=os.environ.get("UI_SCHEME", "light")
     )
@@ -146,6 +158,7 @@ def _page(built, flavour):
     pg = ctx.new_page()
     errors = []
     pg.on("pageerror", lambda e: errors.append(str(e)))
+    pg.engine = engine
     pg.base = f"http://127.0.0.1:{server.server_address[1]}/browser.html"
     pg.goto(pg.base)
     pg.errors = errors
@@ -381,18 +394,31 @@ END
     assert page.errors == []
 
 
-def test_version_mismatch_warning(chrome_page):
-    chrome_page.add_init_script("window.__addonVersion = '1.2.0'; window.__helperVersion = '1.1.0';")
+def test_version_mismatch_shows_update(chrome_page):
+    chrome_page.add_init_script("window.__addonVersion = '9.9.9'; window.__helperVersion = '1.0.0';")
     chrome_page.reload()
-    chrome_page.wait_for_selector("#version-warning:not([hidden])")
-    assert "snmp-browser-helper-1.2.0" in chrome_page.text_content("#version-warning")
+    chrome_page.wait_for_selector("#setup:not([hidden])")
+    assert chrome_page.text_content("#setup-title") == "Update the SNMP helper"
+    want = "SNMP Browser is version 9.9.9, but the helper is version 1.0.0."
+    assert chrome_page.text_content("#setup-detail") == want
+    # The command installs the helper from the extension's own release.
+    assert chrome_page.text_content("#setup-cmd") == (
+        "curl -fsSL https://github.com/ericwb/snmp-browser/releases/download/v9.9.9/get-helper.sh | sh"
+    )
 
 
-def test_dev_build_has_no_version_warning(chrome_page):
+def test_matching_release_versions_have_no_setup(chrome_page):
+    chrome_page.add_init_script("window.__addonVersion = '1.2.0'; window.__helperVersion = '1.2.0';")
+    chrome_page.reload()
+    chrome_page.wait_for_timeout(500)
+    assert chrome_page.locator("#setup").is_hidden()
+
+
+def test_dev_build_has_no_setup(chrome_page):
     chrome_page.add_init_script("window.__addonVersion = '1.2.0';")
     chrome_page.reload()
     chrome_page.wait_for_timeout(500)
-    assert chrome_page.locator("#version-warning").is_hidden()
+    assert chrome_page.locator("#setup").is_hidden()
 
 
 @pytest.mark.parametrize(
@@ -406,12 +432,63 @@ def test_dev_build_has_no_version_warning(chrome_page):
          "--extension-id snmp-browser@ericwb.github.io"),
     ],
 )
-def test_helper_missing_banner(built, flavour, error, detail):
+def test_helper_missing_shows_setup(built, flavour, error, detail):
     pg, close = _page(built, flavour)
     try:
         pg.add_init_script(f"window.__nativeError = {json.dumps(error)};")
         pg.reload()
-        pg.wait_for_selector("#host-missing:not([hidden])")
-        assert detail in pg.text_content("#host-missing-detail")
+        pg.wait_for_selector("#setup:not([hidden])")
+        assert pg.text_content("#setup-title") == "One more step: install the SNMP helper"
+        assert detail in pg.text_content("#setup-detail")
+        assert pg.errors == []
     finally:
         close()
+
+
+MISSING = "window.__nativeError = 'Specified native messaging host not found.';"
+
+
+def test_setup_shows_the_command_for_the_os(page):
+    page.context.add_init_script(MISSING)
+    page.reload()
+    page.wait_for_selector("#setup:not([hidden])")
+    assert "Terminal" in page.text_content("#setup-open")
+    assert page.text_content("#setup-cmd") == (
+        "curl -fsSL https://github.com/ericwb/snmp-browser/releases/latest/download/get-helper.sh | sh"
+    )
+    shot(page, "setup-mac")
+
+    page.context.add_init_script("window.__os = 'win';")
+    page.reload()
+    page.wait_for_selector("#setup:not([hidden])")
+    assert "PowerShell" in page.text_content("#setup-open")
+    assert page.text_content("#setup-enter") == "Enter"
+    assert page.text_content("#setup-cmd") == (
+        "irm https://github.com/ericwb/snmp-browser/releases/latest/download/get-helper.ps1 | iex"
+    )
+    assert page.errors == []
+
+
+def test_setup_copy_button(page):
+    if page.engine == "chromium":
+        page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    page.context.add_init_script(MISSING)
+    page.reload()
+    page.wait_for_selector("#setup:not([hidden])")
+    page.click("#btn-copy-cmd")
+    page.wait_for_function("document.querySelector('#btn-copy-cmd').textContent === 'Copied'")
+    if page.engine == "chromium":
+        assert page.evaluate("navigator.clipboard.readText()") == page.text_content("#setup-cmd")
+    assert page.errors == []
+
+
+def test_setup_goes_away_once_the_helper_is_installed(page):
+    """The page keeps checking, so installing the helper is all the user does."""
+    page.context.add_init_script(MISSING)
+    page.reload()
+    page.wait_for_selector("#setup:not([hidden])")
+    page.evaluate("window.__nativeError = undefined")  # the user ran the command
+    page.wait_for_selector("#setup", state="hidden", timeout=6000)
+    page.wait_for_selector("#toast:not([hidden])")
+    assert "ready" in page.text_content("#toast")
+    assert page.errors == []

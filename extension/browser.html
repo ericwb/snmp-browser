@@ -34,14 +34,32 @@
       <h1>Connect to an SNMP agent</h1>
       <p class="muted">Routers, switches, firewalls, printers, UPSes, servers: anything that speaks SNMPv1, v2c or v3.</p>
 
-      <div id="host-missing" class="banner error" hidden>
-        <strong>The SNMP helper isn't installed.</strong>
-        Browser extensions can't send SNMP packets themselves, so this extension uses a small local helper.
-        Run <code>./install.sh</code> (or <code>install.ps1</code> on Windows) from the project folder, then reload this page.
-        <div class="small muted" id="host-missing-detail"></div>
+      <div id="setup" class="setup" hidden>
+        <h2 id="setup-title">One more step: install the SNMP helper</h2>
+        <p id="setup-why">
+          Browsers don't let extensions send SNMP packets, so SNMP Browser uses a small helper program
+          on your computer. It installs into your own user folder, without admin rights.
+        </p>
+        <ol class="setup-steps">
+          <li id="setup-open"></li>
+          <li>Paste this command and press <span id="setup-enter">Return</span>:</li>
+        </ol>
+        <div class="setup-cmd">
+          <code id="setup-cmd"></code>
+          <button type="button" id="btn-copy-cmd" class="primary">Copy</button>
+        </div>
+        <p class="setup-wait"><span class="spinner" aria-hidden="true"></span>
+          <span id="setup-status">Waiting for the helper… this page updates by itself.</span></p>
+        <details class="small muted" id="setup-more">
+          <summary>Details</summary>
+          <p id="setup-detail"></p>
+          <p>The command downloads the helper from
+            <a href="https://github.com/ericwb/snmp-browser/releases" target="_blank" rel="noopener">SNMP Browser's releases on GitHub</a>,
+            checks it, and registers it with your browsers. If no Python 3.11 or newer is installed, it also installs a
+            private copy of Python for the helper. To install by hand instead, see the
+            <a href="https://github.com/ericwb/snmp-browser#install" target="_blank" rel="noopener">install instructions</a>.</p>
+        </details>
       </div>
-
-      <div id="version-warning" class="banner warn" hidden></div>
 
       <form id="connect-form" autocomplete="off">
         <div class="grid">
@@ -73,7 +91,7 @@
               <option value="noAuthNoPriv">noAuthNoPriv</option>
             </select>
           </label>
-          <label class="v3">Context <span class="muted">(optional)</span>
+          <label class="v3"><span>Context <span class="muted">(optional)</span></span>
             <input name="context" spellcheck="false">
           </label>
 
@@ -106,7 +124,7 @@
             <input name="privKey" type="password" autocomplete="off">
           </label>
 
-          <label>Timeout <span class="muted">(s)</span>
+          <label><span>Timeout <span class="muted">(seconds)</span></span>
             <input name="timeout" type="number" min="0.2" max="60" step="0.1" placeholder="2">
           </label>
           <label>Retries

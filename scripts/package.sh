@@ -5,10 +5,12 @@
 #                                           (keeps the manifest "key", so the extension ID
 #                                           matches the one the helper installer allows)
 #   snmp-browser-chrome-<ver>-webstore.zip  the same without "key", for Chrome Web Store upload
-#   snmp-browser-firefox-<ver>.zip          the Firefox add-on (unsigned; manifest.json at the
-#                                           root, ready for AMO or `web-ext sign`)
+#   snmp-browser-firefox-<ver>.xpi          the Firefox add-on, unsigned (the release workflow can
+#                                           also have it signed on addons.mozilla.org)
 #   snmp-browser-helper-<ver>.tar.gz        native helper + installers (macOS/Linux)
 #   snmp-browser-helper-<ver>.zip           the same, for Windows
+#   get-helper.sh / get-helper.ps1          one-command helper install (downloads the
+#                                           helper bundle of this same version)
 #   *.sha256                                checksums
 #
 # Usage: scripts/package.sh [VERSION]
@@ -37,7 +39,7 @@ DIST="${DIST:-$ROOT/dist}"
 STAGE="$DIST/stage"
 rm -rf "$STAGE"
 mkdir -p "$STAGE/unpacked"
-rm -f "$DIST"/snmp-browser-*
+rm -f "$DIST"/snmp-browser-* "$DIST"/get-helper.*
 
 # Fixed timestamps and file order make the archives reproducible.
 stamp() { find "$@" -exec touch -t 198001010000 {} +; }
@@ -58,8 +60,8 @@ stamp "$STAGE"
 (cd "$STAGE/unpacked" && find "$CHROME" -type f ! -name '.*' | LC_ALL=C sort | zip -X -q "$DIST/$CHROME.zip" -@)
 # Chrome Web Store build: manifest.json at the root, no "key" (the store assigns the ID).
 zip_root "$STAGE/webstore/chrome" "$DIST/$CHROME-webstore.zip"
-# Firefox: manifest.json at the root, as AMO and web-ext expect.
-zip_root "$STAGE/firefox/firefox" "$DIST/$FIREFOX.zip"
+# Firefox: an .xpi is a zip with manifest.json at the root.
+zip_root "$STAGE/firefox/firefox" "$DIST/$FIREFOX.xpi"
 
 # --- helper bundle -----------------------------------------------------------
 NAME="snmp-browser-helper-$VERSION"
@@ -80,9 +82,16 @@ stamp "$B"
 tar -C "$STAGE" -czf "$DIST/$NAME.tar.gz" "$NAME"
 (cd "$STAGE" && find "$NAME" -type f | LC_ALL=C sort | zip -X -q "$DIST/$NAME.zip" -@)
 
+# --- one-command installers --------------------------------------------------------
+for f in get-helper.sh get-helper.ps1; do
+  sed "s/@VERSION@/$VERSION/" "scripts/$f" > "$DIST/$f"
+  grep -q "\"$VERSION\"" "$DIST/$f" || { echo "error: version not stamped into $f" >&2; exit 1; }
+done
+chmod 755 "$DIST/get-helper.sh"
+
 # --- checksums -----------------------------------------------------------------
 cd "$DIST"
-for f in "$CHROME".zip "$CHROME"-webstore.zip "$FIREFOX".zip "$NAME".tar.gz "$NAME".zip; do
+for f in "$CHROME".zip "$CHROME"-webstore.zip "$FIREFOX".xpi "$NAME".tar.gz "$NAME".zip get-helper.sh get-helper.ps1; do
   shasum -a 256 "$f" > "$f.sha256"
 done
-ls -l "$DIST"/snmp-browser-*
+ls -l "$DIST"/snmp-browser-* "$DIST"/get-helper.*

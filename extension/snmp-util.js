@@ -323,3 +323,16 @@ export function compareOids(a, b) {
   for (let i = 0; i < Math.min(x.length, y.length); i++) if (x[i] !== y[i]) return x[i] - y[i];
   return x.length - y.length;
 }
+
+/* ---------------------------------------------------------------- helper */
+
+/**
+ * The one-line command that installs the helper matching this extension
+ * `version` on `os` (as reported by runtime.getPlatformInfo: "mac", "win",
+ * "linux", ...). Development builds (0.0.0) get the newest release.
+ */
+export function helperCommand(os, version) {
+  const releases = "https://github.com/ericwb/snmp-browser/releases";
+  const base = !version || version === "0.0.0" ? `${releases}/latest/download` : `${releases}/download/v${version}`;
+  return os === "win" ? `irm ${base}/get-helper.ps1 | iex` : `curl -fsSL ${base}/get-helper.sh | sh`;
+}
